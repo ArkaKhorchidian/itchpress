@@ -3,20 +3,23 @@
 //! ```text
 //! file   := MAGIC block* END
 //! block  := 0x01 nmsgs:u32le nstreams:u16le stream*
-//! stream := id:u16le raw_len:u64le comp_len:u64le zstd_frame
+//! stream := id:u16le codec:u8 raw_len:u64le n_vals:u64le comp_len:u64le payload
+//! codec  := 0 zstd frame | 1 range-coded ints (fast) | 2 range-coded ints (full)
 //! END    := 0x00
 //! ```
 //!
 //! Blocks bound memory use; the model state carries across blocks, so compression
 //! keeps all of its context. Within a block, streams are compressed independently and
-//! in parallel.
+//! in parallel. Integer streams are tried with every codec and keep the smallest.
 
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+use crate::bytes::{put_var, Cursor};
 use crate::itch::{fixed_len, HEADER_LEN};
-use crate::streams::{N_STREAMS, S_BODY};
+use crate::rc::{decode_ints, encode_ints, Mode};
+use crate::streams::{is_varint_stream, N_STREAMS, S_BODY};
 
 pub const MAGIC: &[u8; 8] = b"ITCHPZ01";
 pub const BLOCK_MSGS: u32 = 8_000_000;
@@ -71,6 +74,54 @@ pub fn zdecompress(data: &[u8], raw_len: usize) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
+pub const CODEC_ZSTD: u8 = 0;
+pub const CODEC_RC_FAST: u8 = 1;
+pub const CODEC_RC_FULL: u8 = 2;
+
+pub struct Packed {
+    pub codec: u8,
+    pub n_vals: u64,
+    pub data: Vec<u8>,
+}
+
+fn parse_varints(bytes: &[u8]) -> Vec<u64> {
+    let mut c = Cursor::new(bytes.to_vec());
+    let mut v = Vec::with_capacity(bytes.len());
+    while c.pos < c.buf.len() {
+        v.push(c.var());
+    }
+    v
+}
+
+/// Compress one stream with the best available codec.
+pub fn pack(id: usize, data: &[u8], level: i32) -> Packed {
+    let mut best = Packed { codec: CODEC_ZSTD, n_vals: 0, data: zcompress(data, level) };
+    if is_varint_stream(id) {
+        let vals = parse_varints(data);
+        for (codec, mode) in [(CODEC_RC_FAST, Mode::Fast), (CODEC_RC_FULL, Mode::Full)] {
+            let enc = encode_ints(&vals, mode);
+            if enc.len() < best.data.len() {
+                best = Packed { codec, n_vals: vals.len() as u64, data: enc };
+            }
+        }
+    }
+    best
+}
+
+pub fn unpack(codec: u8, n_vals: usize, raw_len: usize, data: &[u8]) -> io::Result<Vec<u8>> {
+    let mode = match codec {
+        CODEC_ZSTD => return zdecompress(data, raw_len),
+        CODEC_RC_FAST => Mode::Fast,
+        CODEC_RC_FULL => Mode::Full,
+        _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "unknown codec")),
+    };
+    let mut out = Vec::with_capacity(raw_len);
+    for v in decode_ints(data, n_vals, mode) {
+        put_var(&mut out, v);
+    }
+    Ok(out)
+}
+
 /// Run `f` over `items` on `threads` workers, keeping results in input order.
 pub fn par_map<T: Sync, R: Send>(items: &[T], threads: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let next = AtomicUsize::new(0);
@@ -93,11 +144,13 @@ pub fn par_map<T: Sync, R: Send>(items: &[T], threads: usize, f: impl Fn(&T) -> 
 pub struct Stats {
     pub raw: Vec<u64>,
     pub comp: Vec<u64>,
+    /// Codec chosen for each stream in the most recent block.
+    pub codec: Vec<u8>,
 }
 
 impl Default for Stats {
     fn default() -> Self {
-        Stats { raw: vec![0; N_STREAMS], comp: vec![0; N_STREAMS] }
+        Stats { raw: vec![0; N_STREAMS], comp: vec![0; N_STREAMS], codec: vec![0; N_STREAMS] }
     }
 }
 
@@ -123,18 +176,21 @@ pub fn write_block(
     }
     // Largest streams first so the slow ones start early.
     items.sort_by_key(|(_, d)| std::cmp::Reverse(d.len()));
-    let comp = par_map(&items, threads, |(_, d)| zcompress(d, level));
+    let comp = par_map(&items, threads, |(id, d)| pack(*id, d, level));
 
     out.write_all(&[1u8])?;
     out.write_all(&nmsgs.to_le_bytes())?;
     out.write_all(&(items.len() as u16).to_le_bytes())?;
     for ((id, raw), c) in items.iter().zip(&comp) {
         out.write_all(&(*id as u16).to_le_bytes())?;
+        out.write_all(&[c.codec])?;
         out.write_all(&(raw.len() as u64).to_le_bytes())?;
-        out.write_all(&(c.len() as u64).to_le_bytes())?;
-        out.write_all(c)?;
+        out.write_all(&c.n_vals.to_le_bytes())?;
+        out.write_all(&(c.data.len() as u64).to_le_bytes())?;
+        out.write_all(&c.data)?;
         stats.raw[*id] += raw.len() as u64;
-        stats.comp[*id] += c.len() as u64 + 18;
+        stats.comp[*id] += c.data.len() as u64 + 27;
+        stats.codec[*id] = c.codec;
     }
     Ok(())
 }
@@ -166,22 +222,26 @@ pub fn read_block(r: &mut impl Read, threads: usize) -> io::Result<Option<(u32, 
         if id >= N_STREAMS {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "bad stream id"));
         }
+        let mut codec = [0u8; 1];
+        r.read_exact(&mut codec)?;
         r.read_exact(&mut b8)?;
         let raw_len = u64::from_le_bytes(b8) as usize;
         r.read_exact(&mut b8)?;
+        let n_vals = u64::from_le_bytes(b8) as usize;
+        r.read_exact(&mut b8)?;
         let mut c = vec![0u8; u64::from_le_bytes(b8) as usize];
         r.read_exact(&mut c)?;
-        comp.push((id, raw_len, c));
+        comp.push((id, codec[0], n_vals, raw_len, c));
     }
-    let decoded = par_map(&comp, threads, |(id, raw_len, c)| -> io::Result<Vec<u8>> {
-        let d = zdecompress(c, *raw_len)?;
+    let decoded = par_map(&comp, threads, |(id, codec, n_vals, raw_len, c)| -> io::Result<Vec<u8>> {
+        let d = unpack(*codec, *n_vals, *raw_len, c)?;
         Ok(match body_width(*id) {
             Some(w) => untranspose(&d, w),
             None => d,
         })
     });
     let mut streams = vec![Vec::new(); N_STREAMS];
-    for ((id, _, _), d) in comp.iter().zip(decoded) {
+    for ((id, ..), d) in comp.iter().zip(decoded) {
         streams[*id] = d?;
     }
     Ok(Some((nmsgs, streams)))

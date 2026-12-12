@@ -74,14 +74,19 @@ fn main() {
             if show_stats {
                 let mut ids: Vec<usize> = (0..N_STREAMS).filter(|&i| stats.raw[i] > 0).collect();
                 ids.sort_by_key(|&i| std::cmp::Reverse(stats.comp[i]));
-                eprintln!("{:<30} {:>14} {:>14} {:>7}", "stream", "raw bytes", "compressed", "share");
+                eprintln!(
+                    "{:<30} {:>14} {:>14} {:>7}  codec",
+                    "stream", "raw bytes", "compressed", "share"
+                );
                 for i in ids {
+                    let codec = ["zstd", "rc-fast", "rc-full"].get(stats.codec[i] as usize).unwrap_or(&"?");
                     eprintln!(
-                        "{:<30} {:>14} {:>14} {:>6.1}%",
+                        "{:<30} {:>14} {:>14} {:>6.1}%  {}",
                         stream_name(i),
                         stats.raw[i],
                         stats.comp[i],
-                        100.0 * stats.comp[i] as f64 / out as f64
+                        100.0 * stats.comp[i] as f64 / out as f64,
+                        codec
                     );
                 }
             }

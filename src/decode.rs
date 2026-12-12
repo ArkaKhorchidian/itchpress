@@ -39,6 +39,14 @@ impl Decoder {
         &self.s[S_TAIL].buf
     }
 
+    fn price(&mut self, stream: usize) -> i64 {
+        unzz(self.s[stream].var()) * 100 + self.s[S_PX_REM].var() as i64
+    }
+
+    fn shares(&mut self, stream: usize) -> u32 {
+        (self.s[stream].var() * 100 + self.s[S_SH_REM].var()) as u32
+    }
+
     fn new_ref(&mut self) -> u64 {
         let q = unzz(self.s[S_REFNEW].var()) + 4;
         self.model.max_ref.wrapping_add(q as u64)
@@ -72,18 +80,17 @@ impl Decoder {
                 let loc = *self.model.mtf.get(rank).ok_or_else(|| bad("bad locate rank"))?;
                 self.header(m, t, loc);
                 let r = self.new_ref();
-                let st = &self.model;
-                let s = &mut self.s;
                 m.extend_from_slice(&r.to_be_bytes());
-                let side = s[S_SIDE].byte();
+                let side = self.s[S_SIDE].byte();
                 m.push(side);
-                m.extend_from_slice(&(s[S_SH_ADD].var() as u32).to_be_bytes());
-                m.extend_from_slice(&st.stock[loc as usize]);
-                let pred = st.predict_px(loc as usize, side);
-                let p = (pred as i64 + unzz(s[S_PX_ADD].var())) as u32;
+                let sh = self.shares(S_SH_ADD);
+                m.extend_from_slice(&sh.to_be_bytes());
+                m.extend_from_slice(&self.model.stock[loc as usize]);
+                let pred = self.model.predict_px(loc as usize, side);
+                let p = (pred as i64 + self.price(S_PX_ADD)) as u32;
                 m.extend_from_slice(&p.to_be_bytes());
                 if t == b'F' {
-                    m.extend_from_slice(s[S_MPID].bytes(4));
+                    m.extend_from_slice(self.s[S_MPID].bytes(4));
                 }
             }
             b'E' | b'C' | b'X' | b'D' => {
@@ -100,7 +107,7 @@ impl Decoder {
                         m.extend_from_slice(&mt.to_be_bytes());
                         if t == b'C' {
                             m.push(s[S_PRINTABLE].byte());
-                            let p = (o.price as i64 + unzz(s[S_PX_C].var())) as u32;
+                            let p = (o.price as i64 + self.price(S_PX_C)) as u32;
                             m.extend_from_slice(&p.to_be_bytes());
                         }
                     }
@@ -117,23 +124,20 @@ impl Decoder {
                 m.extend_from_slice(&orig.to_be_bytes());
                 let new = self.new_ref();
                 m.extend_from_slice(&new.to_be_bytes());
-                let s = &mut self.s;
-                m.extend_from_slice(&(s[S_SH_U].var() as u32).to_be_bytes());
-                let p = (o.price as i64 + unzz(s[S_PX_U].var())) as u32;
+                m.extend_from_slice(&self.shares(S_SH_U).to_be_bytes());
+                let p = (o.price as i64 + self.price(S_PX_U)) as u32;
                 m.extend_from_slice(&p.to_be_bytes());
             }
             b'P' => {
                 let loc = self.s[S_LOC_P].var() as u16;
                 self.header(m, t, loc);
-                let st = &self.model;
-                let s = &mut self.s;
-                m.extend_from_slice(&s[S_PREF].var().to_be_bytes());
-                m.push(s[S_SIDE].byte());
-                m.extend_from_slice(&(s[S_SH_P].var() as u32).to_be_bytes());
-                m.extend_from_slice(&st.stock[loc as usize]);
-                let p = (st.last_px[loc as usize] as i64 + unzz(s[S_PX_P].var())) as u32;
+                m.extend_from_slice(&self.s[S_PREF].var().to_be_bytes());
+                m.push(self.s[S_SIDE].byte());
+                let mt = (self.model.last_match + 1).wrapping_add(unzz(self.s[S_MATCH].var()) as u64);
+                m.extend_from_slice(&self.shares(S_SH_P).to_be_bytes());
+                m.extend_from_slice(&self.model.stock[loc as usize]);
+                let p = (self.model.last_px[loc as usize] as i64 + self.price(S_PX_P)) as u32;
                 m.extend_from_slice(&p.to_be_bytes());
-                let mt = (st.last_match + 1).wrapping_add(unzz(s[S_MATCH].var()) as u64);
                 m.extend_from_slice(&mt.to_be_bytes());
             }
             _ => {

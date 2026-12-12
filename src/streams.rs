@@ -25,6 +25,9 @@ pub const S_TAIL: usize = 20;
 pub const S_SH_U: usize = 21;
 pub const S_SH_P: usize = 22;
 pub const S_LOC_P: usize = 23;
+/// Sub-cent / odd-lot remainders for the scaled streams.
+pub const S_PX_REM: usize = 24;
+pub const S_SH_REM: usize = 25;
 /// `S_BODY + type byte`: bodies of the less common message types, stored column-major.
 pub const S_BODY: usize = 32;
 pub const N_STREAMS: usize = S_BODY + 256;
@@ -58,7 +61,19 @@ pub fn stream_name(id: usize) -> String {
         S_SH_U => "replace shares".into(),
         S_SH_P => "trade shares".into(),
         S_LOC_P => "stock locate (other)".into(),
+        S_PX_REM => "sub-cent price remainders".into(),
+        S_SH_REM => "odd-lot share remainders".into(),
         x if x >= S_BODY => format!("'{}' bodies", (x - S_BODY) as u8 as char),
         x => format!("stream {x}"),
     }
+}
+
+/// Streams that hold LEB128 varints (eligible for the integer range coder).
+pub fn is_varint_stream(id: usize) -> bool {
+    matches!(
+        id,
+        S_TRK | S_TS | S_LOC | S_REFNEW | S_REFOLD | S_SH_ADD | S_PX_ADD | S_SH_EXEC | S_MATCH
+            | S_PX_C | S_SH_CXL | S_PX_U | S_PREF | S_PX_P | S_RAWLEN | S_SH_U | S_SH_P | S_LOC_P
+            | S_PX_REM | S_SH_REM
+    )
 }

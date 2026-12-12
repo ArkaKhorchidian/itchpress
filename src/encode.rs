@@ -29,6 +29,18 @@ impl Encoder {
         put_var(&mut self.streams[S_TS], zz(ts as i64 - self.model.prev_ts as i64));
     }
 
+    /// Price delta in whole cents (ITCH prices have 4 implied decimals), remainder aside.
+    fn price(&mut self, stream: usize, delta: i64) {
+        put_var(&mut self.streams[stream], zz(delta.div_euclid(100)));
+        put_var(&mut self.streams[S_PX_REM], delta.rem_euclid(100) as u64);
+    }
+
+    /// Share count in round lots of 100, odd-lot remainder aside.
+    fn shares(&mut self, stream: usize, sh: u64) {
+        put_var(&mut self.streams[stream], sh / 100);
+        put_var(&mut self.streams[S_SH_REM], sh % 100);
+    }
+
     /// A referenced order must be live and on the header's stock.
     fn lookup(&self, m: &[u8], r: u64) -> Option<Order> {
         let o = *self.model.book.get(&r)?;
@@ -59,7 +71,7 @@ impl Encoder {
                 if !st.has_stock[loc] || st.stock[loc] != m[24..32] {
                     return false;
                 }
-                let px = zz(be32(&m[32..36]) as i64 - st.predict_px(loc, m[19]) as i64);
+                let px = be32(&m[32..36]) as i64 - st.predict_px(loc, m[19]) as i64;
                 let rank = st.mtf_rank(loc as u16) as u64;
                 self.streams[S_TYPE].push(t);
                 put_var(&mut self.streams[S_LOC], rank);
@@ -67,11 +79,11 @@ impl Encoder {
                 self.new_ref(be64(&m[11..19]));
                 let s = &mut self.streams;
                 s[S_SIDE].push(m[19]);
-                put_var(&mut s[S_SH_ADD], be32(&m[20..24]) as u64);
-                put_var(&mut s[S_PX_ADD], px);
                 if t == b'F' {
                     s[S_MPID].extend_from_slice(&m[36..40]);
                 }
+                self.shares(S_SH_ADD, be32(&m[20..24]) as u64);
+                self.price(S_PX_ADD, px);
                 true
             }
             b'E' | b'C' | b'X' | b'D' => {
@@ -94,7 +106,7 @@ impl Encoder {
                         put_var(&mut s[S_MATCH], zz(mt.wrapping_sub(last_match + 1) as i64));
                         if t == b'C' {
                             s[S_PRINTABLE].push(m[31]);
-                            put_var(&mut s[S_PX_C], zz(be32(&m[32..36]) as i64 - o.price as i64));
+                            self.price(S_PX_C, be32(&m[32..36]) as i64 - o.price as i64);
                         }
                     }
                     b'X' => put_var(&mut s[S_SH_CXL], (o.shares - sh) as u64),
@@ -109,16 +121,15 @@ impl Encoder {
                 self.header(m);
                 self.order_age(&o);
                 self.new_ref(be64(&m[19..27]));
-                let s = &mut self.streams;
-                put_var(&mut s[S_SH_U], be32(&m[27..31]) as u64);
-                put_var(&mut s[S_PX_U], zz(be32(&m[31..35]) as i64 - o.price as i64));
+                self.shares(S_SH_U, be32(&m[27..31]) as u64);
+                self.price(S_PX_U, be32(&m[31..35]) as i64 - o.price as i64);
                 true
             }
             b'P' => {
                 if !st.has_stock[loc] || st.stock[loc] != m[24..32] {
                     return false;
                 }
-                let px = zz(be32(&m[32..36]) as i64 - st.last_px[loc] as i64);
+                let px = be32(&m[32..36]) as i64 - st.last_px[loc] as i64;
                 let mt = zz(be64(&m[36..44]).wrapping_sub(st.last_match + 1) as i64);
                 self.streams[S_TYPE].push(t);
                 put_var(&mut self.streams[S_LOC_P], loc as u64);
@@ -126,9 +137,9 @@ impl Encoder {
                 let s = &mut self.streams;
                 put_var(&mut s[S_PREF], be64(&m[11..19]));
                 s[S_SIDE].push(m[19]);
-                put_var(&mut s[S_SH_P], be32(&m[20..24]) as u64);
-                put_var(&mut s[S_PX_P], px);
                 put_var(&mut s[S_MATCH], mt);
+                self.shares(S_SH_P, be32(&m[20..24]) as u64);
+                self.price(S_PX_P, px);
                 true
             }
             _ => {
