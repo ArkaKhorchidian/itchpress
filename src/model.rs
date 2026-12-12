@@ -29,6 +29,11 @@ impl Hasher for RefHasher {
     }
 }
 
+#[inline]
+fn side_ix(side: u8) -> usize {
+    (side != b'B') as usize
+}
+
 pub type RefMap<V> = HashMap<u64, V, BuildHasherDefault<RefHasher>>;
 
 /// A resting order as far as the model needs to know it.
@@ -38,6 +43,8 @@ pub struct Order {
     pub side: u8,
     pub shares: u32,
     pub price: u32,
+    /// Position in the sequence of all orders added (adds and replacement orders).
+    pub seq: u64,
 }
 
 pub struct Model {
@@ -49,8 +56,16 @@ pub struct Model {
     pub last_match: u64,
     /// Timestamp of the previous message.
     pub prev_ts: u64,
-    /// Last order price per stock locate, used to predict the next add's price.
+    /// Sequence number the next added order will get.
+    pub next_seq: u64,
+    /// Live orders by add sequence, so references can be coded as "how many adds ago".
+    pub seq_ref: RefMap<u64>,
+    /// Last order price per stock locate.
     pub last_px: Vec<u32>,
+    /// Last order price per stock locate and side (0 = buy, 1 = sell).
+    pub last_px_side: Vec<[u32; 2]>,
+    /// Stock locates in move-to-front order of add activity.
+    pub mtf: Vec<u16>,
     /// Ticker per stock locate (from the stock directory or the first add).
     pub stock: Vec<[u8; 8]>,
     pub has_stock: Vec<bool>,
@@ -69,17 +84,68 @@ impl Model {
             max_ref: 0,
             last_match: 0,
             prev_ts: 0,
+            next_seq: 0,
+            seq_ref: RefMap::with_capacity_and_hasher(1 << 22, Default::default()),
             last_px: vec![0; 65536],
+            last_px_side: vec![[0; 2]; 65536],
+            mtf: (0..=u16::MAX).collect(),
             stock: vec![[b' '; 8]; 65536],
             has_stock: vec![false; 65536],
         }
+    }
+
+    /// Price prediction for a new order on `loc`/`side`.
+    #[inline]
+    pub fn predict_px(&self, loc: usize, side: u8) -> u32 {
+        let p = self.last_px_side[loc][side_ix(side)];
+        if p != 0 {
+            p
+        } else {
+            self.last_px[loc]
+        }
+    }
+
+    fn set_px(&mut self, loc: usize, side: u8, price: u32) {
+        self.last_px[loc] = price;
+        self.last_px_side[loc][side_ix(side)] = price;
+    }
+
+    /// Move-to-front rank of a locate (0 = most recently added-to stock).
+    #[inline]
+    pub fn mtf_rank(&self, loc: u16) -> usize {
+        self.mtf.iter().position(|&l| l == loc).unwrap()
+    }
+
+    fn mtf_touch(&mut self, loc: u16) {
+        let r = self.mtf_rank(loc);
+        self.mtf.copy_within(0..r, 1);
+        self.mtf[0] = loc;
+    }
+
+    fn insert(&mut self, r: u64, o: Order) {
+        self.seq_ref.insert(o.seq, r);
+        self.book.insert(r, o);
+        self.next_seq += 1;
+    }
+
+    fn remove(&mut self, r: u64) -> Option<Order> {
+        let o = self.book.remove(&r)?;
+        self.seq_ref.remove(&o.seq);
+        Some(o)
+    }
+
+    /// Resolve an add-sequence age (0 = newest live add) to an order reference.
+    #[inline]
+    pub fn ref_at_age(&self, age: u64) -> Option<u64> {
+        let seq = self.next_seq.checked_sub(age + 1)?;
+        self.seq_ref.get(&seq).copied()
     }
 
     fn reduce(&mut self, r: u64, by: u32) {
         if let Some(o) = self.book.get_mut(&r) {
             o.shares = o.shares.saturating_sub(by);
             if o.shares == 0 {
-                self.book.remove(&r);
+                self.remove(r);
             }
         }
     }
@@ -101,11 +167,14 @@ impl Model {
             (b'A', 36) | (b'F', 40) => {
                 let r = be64(&m[11..19]);
                 let price = be32(&m[32..36]);
-                self.book.insert(
-                    r,
-                    Order { loc: loc as u16, side: m[19], shares: be32(&m[20..24]), price },
-                );
-                self.last_px[loc] = price;
+                if self.book.contains_key(&r) {
+                    self.remove(r);
+                }
+                let seq = self.next_seq;
+                let shares = be32(&m[20..24]);
+                self.insert(r, Order { loc: loc as u16, side: m[19], shares, price, seq });
+                self.set_px(loc, m[19], price);
+                self.mtf_touch(loc as u16);
                 self.stock[loc].copy_from_slice(&m[24..32]);
                 self.has_stock[loc] = true;
                 self.max_ref = self.max_ref.max(r);
@@ -116,17 +185,22 @@ impl Model {
             }
             (b'X', 23) => self.reduce(be64(&m[11..19]), be32(&m[19..23])),
             (b'D', 19) => {
-                self.book.remove(&be64(&m[11..19]));
+                self.remove(be64(&m[11..19]));
             }
             (b'U', 35) => {
                 let orig = be64(&m[11..19]);
                 let new = be64(&m[19..27]);
                 let price = be32(&m[31..35]);
-                if let Some(o) = self.book.remove(&orig) {
-                    let shares = be32(&m[27..31]);
-                    self.book.insert(new, Order { loc: o.loc, side: o.side, shares, price });
+                if let Some(o) = self.remove(orig) {
+                    if self.book.contains_key(&new) {
+                        self.remove(new);
+                    }
+                    let (shares, seq) = (be32(&m[27..31]), self.next_seq);
+                    self.insert(new, Order { loc: o.loc, side: o.side, shares, price, seq });
+                    self.set_px(o.loc as usize, o.side, price);
+                } else {
+                    self.last_px[loc] = price;
                 }
-                self.last_px[loc] = price;
                 self.max_ref = self.max_ref.max(new);
             }
             (b'P', 44) => self.last_match = be64(&m[36..44]),

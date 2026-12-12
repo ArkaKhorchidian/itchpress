@@ -4,7 +4,7 @@ use std::io;
 
 use crate::bytes::{put48, unzz, Cursor};
 use crate::itch::{fixed_len, HEADER_LEN};
-use crate::model::Model;
+use crate::model::{Model, Order};
 use crate::streams::*;
 
 fn bad(msg: &str) -> io::Error {
@@ -39,6 +39,17 @@ impl Decoder {
         &self.s[S_TAIL].buf
     }
 
+    fn new_ref(&mut self) -> u64 {
+        let q = unzz(self.s[S_REFNEW].var()) + 4;
+        self.model.max_ref.wrapping_add(q as u64)
+    }
+
+    fn order_by_age(&mut self) -> io::Result<(u64, Order)> {
+        let age = self.s[S_REFOLD].var();
+        let r = self.model.ref_at_age(age).ok_or_else(|| bad("unknown order age"))?;
+        Ok((r, self.model.book[&r]))
+    }
+
     fn header(&mut self, m: &mut Vec<u8>, t: u8, loc: u16) {
         m.push(t);
         m.extend_from_slice(&loc.to_be_bytes());
@@ -57,24 +68,26 @@ impl Decoder {
                 m.extend_from_slice(self.s[S_RAW].bytes(n));
             }
             b'A' | b'F' => {
-                let loc = self.s[S_LOC].var() as u16;
+                let rank = self.s[S_LOC].var() as usize;
+                let loc = *self.model.mtf.get(rank).ok_or_else(|| bad("bad locate rank"))?;
                 self.header(m, t, loc);
+                let r = self.new_ref();
                 let st = &self.model;
                 let s = &mut self.s;
-                let r = (st.max_ref + 1).wrapping_add(unzz(s[S_REFNEW].var()) as u64);
                 m.extend_from_slice(&r.to_be_bytes());
-                m.push(s[S_SIDE].byte());
+                let side = s[S_SIDE].byte();
+                m.push(side);
                 m.extend_from_slice(&(s[S_SH_ADD].var() as u32).to_be_bytes());
                 m.extend_from_slice(&st.stock[loc as usize]);
-                let p = (st.last_px[loc as usize] as i64 + unzz(s[S_PX_ADD].var())) as u32;
+                let pred = st.predict_px(loc as usize, side);
+                let p = (pred as i64 + unzz(s[S_PX_ADD].var())) as u32;
                 m.extend_from_slice(&p.to_be_bytes());
                 if t == b'F' {
                     m.extend_from_slice(s[S_MPID].bytes(4));
                 }
             }
             b'E' | b'C' | b'X' | b'D' => {
-                let r = self.model.max_ref - self.s[S_REFOLD].var();
-                let o = *self.model.book.get(&r).ok_or_else(|| bad("unknown order ref"))?;
+                let (r, o) = self.order_by_age()?;
                 self.header(m, t, o.loc);
                 m.extend_from_slice(&r.to_be_bytes());
                 let last_match = self.model.last_match;
@@ -99,14 +112,12 @@ impl Decoder {
                 }
             }
             b'U' => {
-                let orig = self.model.max_ref - self.s[S_REFOLD].var();
-                let o = *self.model.book.get(&orig).ok_or_else(|| bad("unknown order ref"))?;
+                let (orig, o) = self.order_by_age()?;
                 self.header(m, t, o.loc);
-                let max_ref = self.model.max_ref;
-                let s = &mut self.s;
                 m.extend_from_slice(&orig.to_be_bytes());
-                let new = (max_ref + 1).wrapping_add(unzz(s[S_REFNEW].var()) as u64);
+                let new = self.new_ref();
                 m.extend_from_slice(&new.to_be_bytes());
+                let s = &mut self.s;
                 m.extend_from_slice(&(s[S_SH_U].var() as u32).to_be_bytes());
                 let p = (o.price as i64 + unzz(s[S_PX_U].var())) as u32;
                 m.extend_from_slice(&p.to_be_bytes());
