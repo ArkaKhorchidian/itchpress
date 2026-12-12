@@ -1,5 +1,5 @@
-//! Adaptive binary range coder (the LZMA design: 11-bit probabilities, carry propagation
-//! through a cached byte) plus a coder for integer streams built on top of it.
+//! Adaptive binary range coder (the LZMA design, carry propagation through a cached byte,
+//! with two-rate probability estimates) plus a coder for integer streams built on top of it.
 //!
 //! Integers are binarized as `k = bit length` followed by the bits below the leading 1:
 //! - `k` is coded with a binary tree whose probabilities are conditioned on the previous
@@ -11,10 +11,40 @@
 //! Contexts never look outside their own stream, so streams decode independently and in
 //! parallel.
 
-const PROB_BITS: u32 = 11;
-const PROB_INIT: u16 = 1 << (PROB_BITS - 1);
-const MOVE: u32 = 5;
+const PROB_BITS: u32 = 12;
 const TOP: u32 = 1 << 24;
+
+/// Probability of a zero bit, as the average of a fast- and a slow-adapting estimate
+/// (16-bit precision each), which tracks both bursts and long-run statistics.
+#[derive(Clone, Copy)]
+pub struct Prob {
+    fast: u16,
+    slow: u16,
+}
+
+pub const PROB_INIT: Prob = Prob {
+    fast: 1 << 15,
+    slow: 1 << 15,
+};
+
+impl Prob {
+    #[inline]
+    fn p(self) -> u32 {
+        let p = (self.fast as u32 + self.slow as u32) >> (17 - PROB_BITS);
+        p.clamp(1, (1 << PROB_BITS) - 1)
+    }
+
+    #[inline]
+    fn update(&mut self, bit: u32) {
+        if bit == 0 {
+            self.fast += (65535 - self.fast) >> 4;
+            self.slow += (65535 - self.slow) >> 7;
+        } else {
+            self.fast -= self.fast >> 4;
+            self.slow -= self.slow >> 7;
+        }
+    }
+}
 
 pub struct RcEncoder {
     low: u64,
@@ -60,16 +90,15 @@ impl RcEncoder {
     }
 
     #[inline]
-    pub fn bit(&mut self, p: &mut u16, bit: u32) {
-        let bound = (self.range >> PROB_BITS) * *p as u32;
+    pub fn bit(&mut self, p: &mut Prob, bit: u32) {
+        let bound = (self.range >> PROB_BITS) * p.p();
         if bit == 0 {
             self.range = bound;
-            *p += ((1 << PROB_BITS) - *p) >> MOVE;
         } else {
             self.low += bound as u64;
             self.range -= bound;
-            *p -= *p >> MOVE;
         }
+        p.update(bit);
         while self.range < TOP {
             self.range <<= 8;
             self.shift_low();
@@ -128,18 +157,17 @@ impl<'a> RcDecoder<'a> {
     }
 
     #[inline]
-    pub fn bit(&mut self, p: &mut u16) -> u32 {
-        let bound = (self.range >> PROB_BITS) * *p as u32;
+    pub fn bit(&mut self, p: &mut Prob) -> u32 {
+        let bound = (self.range >> PROB_BITS) * p.p();
         let bit = if self.code < bound {
             self.range = bound;
-            *p += ((1 << PROB_BITS) - *p) >> MOVE;
             0
         } else {
             self.code -= bound;
             self.range -= bound;
-            *p -= *p >> MOVE;
             1
         };
+        p.update(bit);
         while self.range < TOP {
             self.range <<= 8;
             self.code = (self.code << 8) | self.next_byte() as u32;
@@ -179,11 +207,11 @@ const MODELED_TOP: u32 = 3;
 /// Probability tables for one integer stream.
 struct IntModel {
     /// [previous k][tree node] for the 7-bit tree over k in 0..=64
-    k_tree: Vec<[u16; 128]>,
+    k_tree: Vec<[Prob; 128]>,
     /// [k][tree node] for the top mantissa bits
-    top: Vec<[u16; 1 << MODELED_TOP]>,
+    top: Vec<[Prob; 1 << MODELED_TOP]>,
     /// [k][bit position] for the remaining mantissa bits (Full mode)
-    rest: Vec<[u16; 64]>,
+    rest: Vec<[Prob; 64]>,
     prev_k: usize,
 }
 
