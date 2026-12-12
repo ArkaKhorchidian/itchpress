@@ -6,3 +6,4 @@ pub mod model;
 pub mod streams;
 pub mod encode;
 pub mod container;
+pub mod decode;
