@@ -6,7 +6,9 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 
 fn main() -> std::io::Result<()> {
-    let path = std::env::args().nth(1).expect("usage: itchstat <file.itch>");
+    let path = std::env::args()
+        .nth(1)
+        .expect("usage: itchstat <file.itch>");
     let mut r = BufReader::with_capacity(1 << 24, File::open(path)?);
     let mut counts = [0u64; 256];
     let mut hour_msgs = [0u64; 25];
@@ -38,7 +40,12 @@ fn main() -> std::io::Result<()> {
     let mut types: Vec<usize> = (0..256).filter(|&t| counts[t] > 0).collect();
     types.sort_by_key(|&t| std::cmp::Reverse(counts[t]));
     for t in types {
-        println!("{:>4}  {:>12}  {:>5.1}%", t as u8 as char, counts[t], 100.0 * counts[t] as f64 / total as f64);
+        println!(
+            "{:>4}  {:>12}  {:>5.1}%",
+            t as u8 as char,
+            counts[t],
+            100.0 * counts[t] as f64 / total as f64
+        );
     }
     println!("\nhour  messages      first byte offset");
     for h in 0..25 {

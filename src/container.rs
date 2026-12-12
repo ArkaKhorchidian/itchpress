@@ -95,13 +95,21 @@ fn parse_varints(bytes: &[u8]) -> Vec<u64> {
 
 /// Compress one stream with the best available codec.
 pub fn pack(id: usize, data: &[u8], level: i32) -> Packed {
-    let mut best = Packed { codec: CODEC_ZSTD, n_vals: 0, data: zcompress(data, level) };
+    let mut best = Packed {
+        codec: CODEC_ZSTD,
+        n_vals: 0,
+        data: zcompress(data, level),
+    };
     if is_varint_stream(id) {
         let vals = parse_varints(data);
         for (codec, mode) in [(CODEC_RC_FAST, Mode::Fast), (CODEC_RC_FULL, Mode::Full)] {
             let enc = encode_ints(&vals, mode);
             if enc.len() < best.data.len() {
-                best = Packed { codec, n_vals: vals.len() as u64, data: enc };
+                best = Packed {
+                    codec,
+                    n_vals: vals.len() as u64,
+                    data: enc,
+                };
             }
         }
     }
@@ -123,7 +131,11 @@ pub fn unpack(codec: u8, n_vals: usize, raw_len: usize, data: &[u8]) -> io::Resu
 }
 
 /// Run `f` over `items` on `threads` workers, keeping results in input order.
-pub fn par_map<T: Sync, R: Send>(items: &[T], threads: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub fn par_map<T: Sync, R: Send>(
+    items: &[T],
+    threads: usize,
+    f: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
     let next = AtomicUsize::new(0);
     let slots: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
     std::thread::scope(|sc| {
@@ -137,7 +149,10 @@ pub fn par_map<T: Sync, R: Send>(items: &[T], threads: usize, f: impl Fn(&T) -> 
             });
         }
     });
-    slots.into_iter().map(|s| s.into_inner().unwrap().unwrap()).collect()
+    slots
+        .into_iter()
+        .map(|s| s.into_inner().unwrap().unwrap())
+        .collect()
 }
 
 /// Per-stream size accounting, for `--stats`.
@@ -150,7 +165,11 @@ pub struct Stats {
 
 impl Default for Stats {
     fn default() -> Self {
-        Stats { raw: vec![0; N_STREAMS], comp: vec![0; N_STREAMS], codec: vec![0; N_STREAMS] }
+        Stats {
+            raw: vec![0; N_STREAMS],
+            comp: vec![0; N_STREAMS],
+            codec: vec![0; N_STREAMS],
+        }
     }
 }
 
@@ -206,7 +225,12 @@ pub fn read_block(r: &mut impl Read, threads: usize) -> io::Result<Option<(u32, 
     match kind[0] {
         0 => return Ok(None),
         1 => {}
-        _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "bad block marker")),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "bad block marker",
+            ))
+        }
     }
     let mut b2 = [0u8; 2];
     let mut b4 = [0u8; 4];
@@ -233,13 +257,17 @@ pub fn read_block(r: &mut impl Read, threads: usize) -> io::Result<Option<(u32, 
         r.read_exact(&mut c)?;
         comp.push((id, codec[0], n_vals, raw_len, c));
     }
-    let decoded = par_map(&comp, threads, |(id, codec, n_vals, raw_len, c)| -> io::Result<Vec<u8>> {
-        let d = unpack(*codec, *n_vals, *raw_len, c)?;
-        Ok(match body_width(*id) {
-            Some(w) => untranspose(&d, w),
-            None => d,
-        })
-    });
+    let decoded = par_map(
+        &comp,
+        threads,
+        |(id, codec, n_vals, raw_len, c)| -> io::Result<Vec<u8>> {
+            let d = unpack(*codec, *n_vals, *raw_len, c)?;
+            Ok(match body_width(*id) {
+                Some(w) => untranspose(&d, w),
+                None => d,
+            })
+        },
+    );
     let mut streams = vec![Vec::new(); N_STREAMS];
     for ((id, ..), d) in comp.iter().zip(decoded) {
         streams[*id] = d?;

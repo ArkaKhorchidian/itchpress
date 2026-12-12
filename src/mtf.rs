@@ -177,7 +177,11 @@ mod tests {
             x ^= x << 13;
             x ^= x >> 7;
             x ^= x << 17;
-            let l = if i % 3 == 0 { (x % 65536) as u16 } else { (x % 40) as u16 };
+            let l = if i % 3 == 0 {
+                (x % 65536) as u16
+            } else {
+                (x % 40) as u16
+            };
             let r = naive.rank(l);
             assert_eq!(fast.rank(l), r);
             assert_eq!(fast.select(r), Some(l));

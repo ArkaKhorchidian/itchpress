@@ -33,7 +33,11 @@ fn main() {
     let mut show_stats = false;
     let mut i = 4;
     while i < args.len() {
-        let val = |i: usize| args.get(i + 1).cloned().unwrap_or_else(|| die("missing value"));
+        let val = |i: usize| {
+            args.get(i + 1)
+                .cloned()
+                .unwrap_or_else(|| die("missing value"))
+        };
         match args[i].as_str() {
             "-l" => {
                 opts.level = val(i).parse().unwrap_or_else(|_| die("bad level"));
@@ -49,10 +53,16 @@ fn main() {
         i += 1;
     }
     let open = |p: &str| {
-        BufReader::with_capacity(1 << 24, File::open(p).unwrap_or_else(|e| die(&format!("{p}: {e}"))))
+        BufReader::with_capacity(
+            1 << 24,
+            File::open(p).unwrap_or_else(|e| die(&format!("{p}: {e}"))),
+        )
     };
     let create = |p: &str| {
-        BufWriter::with_capacity(1 << 24, File::create(p).unwrap_or_else(|e| die(&format!("{p}: {e}"))))
+        BufWriter::with_capacity(
+            1 << 24,
+            File::create(p).unwrap_or_else(|e| die(&format!("{p}: {e}"))),
+        )
     };
     let t0 = Instant::now();
     match args[1].as_str() {
@@ -79,7 +89,9 @@ fn main() {
                     "stream", "raw bytes", "compressed", "share"
                 );
                 for i in ids {
-                    let codec = ["zstd", "rc-fast", "rc-full"].get(stats.codec[i] as usize).unwrap_or(&"?");
+                    let codec = ["zstd", "rc-fast", "rc-full"]
+                        .get(stats.codec[i] as usize)
+                        .unwrap_or(&"?");
                     eprintln!(
                         "{:<30} {:>14} {:>14} {:>6.1}%  {}",
                         stream_name(i),
@@ -95,7 +107,12 @@ fn main() {
             let n = decompress(open(&args[2]), create(&args[3]), opts.threads)
                 .unwrap_or_else(|e| die(&format!("decompress failed: {e}")));
             let secs = t0.elapsed().as_secs_f64();
-            eprintln!("{} bytes in {:.1}s ({:.0} MB/s)", n, secs, n as f64 / 1e6 / secs);
+            eprintln!(
+                "{} bytes in {:.1}s ({:.0} MB/s)",
+                n,
+                secs,
+                n as f64 / 1e6 / secs
+            );
         }
         other => die(&format!("unknown command {other}")),
     }

@@ -72,8 +72,25 @@ pub fn stream_name(id: usize) -> String {
 pub fn is_varint_stream(id: usize) -> bool {
     matches!(
         id,
-        S_TRK | S_TS | S_LOC | S_REFNEW | S_REFOLD | S_SH_ADD | S_PX_ADD | S_SH_EXEC | S_MATCH
-            | S_PX_C | S_SH_CXL | S_PX_U | S_PREF | S_PX_P | S_RAWLEN | S_SH_U | S_SH_P | S_LOC_P
-            | S_PX_REM | S_SH_REM
+        S_TRK
+            | S_TS
+            | S_LOC
+            | S_REFNEW
+            | S_REFOLD
+            | S_SH_ADD
+            | S_PX_ADD
+            | S_SH_EXEC
+            | S_MATCH
+            | S_PX_C
+            | S_SH_CXL
+            | S_PX_U
+            | S_PREF
+            | S_PX_P
+            | S_RAWLEN
+            | S_SH_U
+            | S_SH_P
+            | S_LOC_P
+            | S_PX_REM
+            | S_SH_REM
     )
 }

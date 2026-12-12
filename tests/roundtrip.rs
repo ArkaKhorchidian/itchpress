@@ -55,7 +55,7 @@ fn synthetic(seed: u64, n: usize) -> Vec<u8> {
     for loc in 1..=nstocks {
         let mut m = hdr(b'R', loc, ts);
         m.extend_from_slice(&ticker(loc));
-        m.extend(std::iter::repeat(b'N').take(39 - m.len()));
+        m.extend(std::iter::repeat_n(b'N', 39 - m.len()));
         emit(m);
     }
     for _ in 0..n {
@@ -166,7 +166,10 @@ fn synthetic(seed: u64, n: usize) -> Vec<u8> {
 
 fn roundtrip(input: &[u8]) -> usize {
     let mut packed = Vec::new();
-    let opts = Options { level: 3, threads: 2 };
+    let opts = Options {
+        level: 3,
+        threads: 2,
+    };
     compress(input, &mut packed, opts, &mut Stats::default()).unwrap();
     let mut out = Vec::new();
     decompress(&packed[..], &mut out, 2).unwrap();
@@ -202,7 +205,11 @@ fn synthetic_sessions_roundtrip_and_compress() {
     for seed in [1, 2, 3, 42, 1337] {
         let data = synthetic(seed, 50_000);
         let packed = roundtrip(&data);
-        assert!(packed * 3 < data.len(), "seed {seed}: expected at least 3x, got {} -> {packed}", data.len());
+        assert!(
+            packed * 3 < data.len(),
+            "seed {seed}: expected at least 3x, got {} -> {packed}",
+            data.len()
+        );
     }
 }
 

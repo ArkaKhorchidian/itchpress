@@ -19,7 +19,9 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             level: 19,
-            threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
+            threads: std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1),
         }
     }
 }
@@ -114,7 +116,10 @@ pub fn decompress(mut r: impl Read + Send, mut w: impl Write, threads: usize) ->
     let mut magic = [0u8; 8];
     r.read_exact(&mut magic)?;
     if &magic != MAGIC {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "not an itchpress file"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not an itchpress file",
+        ));
     }
     let (tx, rx) = sync_channel::<io::Result<(u32, Vec<Vec<u8>>)>>(1);
     std::thread::scope(|sc| {

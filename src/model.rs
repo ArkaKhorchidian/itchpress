@@ -53,7 +53,11 @@ const EMPTY: u64 = u64::MAX;
 
 impl SeqIndex {
     fn new() -> Self {
-        SeqIndex { ring: vec![EMPTY; RING as usize], overflow: RefMap::default(), top: 0 }
+        SeqIndex {
+            ring: vec![EMPTY; RING as usize],
+            overflow: RefMap::default(),
+            top: 0,
+        }
     }
 
     #[inline]
@@ -211,7 +215,11 @@ impl Model {
         if m.is_empty() {
             return;
         }
-        let loc = if m.len() >= 3 { be16(&m[1..3]) as usize } else { 0 };
+        let loc = if m.len() >= 3 {
+            be16(&m[1..3]) as usize
+        } else {
+            0
+        };
         match (m[0], m.len()) {
             (b'R', 39) => {
                 self.stock[loc].copy_from_slice(&m[11..19]);
@@ -225,7 +233,16 @@ impl Model {
                 }
                 let seq = self.next_seq;
                 let shares = be32(&m[20..24]);
-                self.insert(r, Order { loc: loc as u16, side: m[19], shares, price, seq });
+                self.insert(
+                    r,
+                    Order {
+                        loc: loc as u16,
+                        side: m[19],
+                        shares,
+                        price,
+                        seq,
+                    },
+                );
                 self.set_px(loc, m[19], price);
                 self.mtf_touch(loc as u16);
                 self.stock[loc].copy_from_slice(&m[24..32]);
@@ -249,7 +266,16 @@ impl Model {
                         self.remove(new);
                     }
                     let (shares, seq) = (be32(&m[27..31]), self.next_seq);
-                    self.insert(new, Order { loc: o.loc, side: o.side, shares, price, seq });
+                    self.insert(
+                        new,
+                        Order {
+                            loc: o.loc,
+                            side: o.side,
+                            shares,
+                            price,
+                            seq,
+                        },
+                    );
                     self.set_px(o.loc as usize, o.side, price);
                 } else {
                     self.last_px[loc] = price;

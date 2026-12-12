@@ -32,7 +32,13 @@ impl Default for RcEncoder {
 
 impl RcEncoder {
     pub fn new() -> Self {
-        RcEncoder { low: 0, range: u32::MAX, cache: 0, cache_size: 1, out: Vec::new() }
+        RcEncoder {
+            low: 0,
+            range: u32::MAX,
+            cache: 0,
+            cache_size: 1,
+            out: Vec::new(),
+        }
     }
 
     fn shift_low(&mut self) {
@@ -102,7 +108,12 @@ pub struct RcDecoder<'a> {
 
 impl<'a> RcDecoder<'a> {
     pub fn new(buf: &'a [u8]) -> Self {
-        let mut d = RcDecoder { code: 0, range: u32::MAX, buf, pos: 1 };
+        let mut d = RcDecoder {
+            code: 0,
+            range: u32::MAX,
+            buf,
+            pos: 1,
+        };
         for _ in 0..4 {
             d.code = (d.code << 8) | d.next_byte() as u32;
         }
@@ -303,7 +314,9 @@ mod tests {
 
     #[test]
     fn skewed_input_compresses() {
-        let v: Vec<u64> = (0..100_000).map(|i| if i % 50 == 0 { 7 } else { 0 }).collect();
+        let v: Vec<u64> = (0..100_000)
+            .map(|i| if i % 50 == 0 { 7 } else { 0 })
+            .collect();
         let enc = encode_ints(&v, Mode::Full);
         assert!(enc.len() < 5_000, "{} bytes", enc.len()); // ~0.14 bits/value at entropy
         assert_eq!(decode_ints(&enc, v.len(), Mode::Full), v);

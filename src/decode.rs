@@ -24,7 +24,10 @@ impl Default for Decoder {
 
 impl Decoder {
     pub fn new() -> Self {
-        Decoder { model: Model::new(), s: (0..N_STREAMS).map(|_| Cursor::default()).collect() }
+        Decoder {
+            model: Model::new(),
+            s: (0..N_STREAMS).map(|_| Cursor::default()).collect(),
+        }
     }
 
     /// Load the decoded streams of the next block.
@@ -54,7 +57,10 @@ impl Decoder {
 
     fn order_by_age(&mut self) -> io::Result<(u64, Order)> {
         let age = self.s[S_REFOLD].var();
-        let r = self.model.ref_at_age(age).ok_or_else(|| bad("unknown order age"))?;
+        let r = self
+            .model
+            .ref_at_age(age)
+            .ok_or_else(|| bad("unknown order age"))?;
         Ok((r, self.model.book[&r]))
     }
 
@@ -77,7 +83,11 @@ impl Decoder {
             }
             b'A' | b'F' => {
                 let rank = self.s[S_LOC].var() as usize;
-                let loc = self.model.mtf.select(rank).ok_or_else(|| bad("bad locate rank"))?;
+                let loc = self
+                    .model
+                    .mtf
+                    .select(rank)
+                    .ok_or_else(|| bad("bad locate rank"))?;
                 self.header(m, t, loc);
                 let r = self.new_ref();
                 m.extend_from_slice(&r.to_be_bytes());
@@ -133,7 +143,8 @@ impl Decoder {
                 self.header(m, t, loc);
                 m.extend_from_slice(&self.s[S_PREF].var().to_be_bytes());
                 m.push(self.s[S_SIDE].byte());
-                let mt = (self.model.last_match + 1).wrapping_add(unzz(self.s[S_MATCH].var()) as u64);
+                let mt =
+                    (self.model.last_match + 1).wrapping_add(unzz(self.s[S_MATCH].var()) as u64);
                 m.extend_from_slice(&self.shares(S_SH_P).to_be_bytes());
                 m.extend_from_slice(&self.model.stock[loc as usize]);
                 let p = (self.model.last_px[loc as usize] as i64 + self.price(S_PX_P)) as u32;

@@ -47,7 +47,7 @@ mod tests {
         assert_eq!(fixed_len(b'U'), Some(35));
         assert_eq!(fixed_len(b'Z'), None);
         for t in b"SRHYLVWKJhAFECXDUPQBINO" {
-            assert!(fixed_len(*t).unwrap() >= HEADER_LEN + 1);
+            assert!(fixed_len(*t).unwrap() > HEADER_LEN);
         }
     }
 }

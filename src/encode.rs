@@ -20,13 +20,20 @@ impl Default for Encoder {
 
 impl Encoder {
     pub fn new() -> Self {
-        Encoder { model: Model::new(), streams: vec![Vec::new(); N_STREAMS], pending: 0 }
+        Encoder {
+            model: Model::new(),
+            streams: vec![Vec::new(); N_STREAMS],
+            pending: 0,
+        }
     }
 
     fn header(&mut self, m: &[u8]) {
         put_var(&mut self.streams[S_TRK], be16(&m[3..5]) as u64);
         let ts = be48(&m[5..11]);
-        put_var(&mut self.streams[S_TS], zz(ts as i64 - self.model.prev_ts as i64));
+        put_var(
+            &mut self.streams[S_TS],
+            zz(ts as i64 - self.model.prev_ts as i64),
+        );
     }
 
     /// Price delta in whole cents (ITCH prices have 4 implied decimals), remainder aside.
@@ -88,7 +95,9 @@ impl Encoder {
             }
             b'E' | b'C' | b'X' | b'D' => {
                 let r = be64(&m[11..19]);
-                let Some(o) = self.lookup(m, r) else { return false };
+                let Some(o) = self.lookup(m, r) else {
+                    return false;
+                };
                 let sh = if t == b'D' { 0 } else { be32(&m[19..23]) };
                 if sh > o.shares {
                     return false;
@@ -116,7 +125,9 @@ impl Encoder {
             }
             b'U' => {
                 let orig = be64(&m[11..19]);
-                let Some(o) = self.lookup(m, orig) else { return false };
+                let Some(o) = self.lookup(m, orig) else {
+                    return false;
+                };
                 self.streams[S_TYPE].push(t);
                 self.header(m);
                 self.order_age(&o);
