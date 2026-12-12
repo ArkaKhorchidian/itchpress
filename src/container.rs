@@ -5,6 +5,7 @@
 //! block  := 0x01 nmsgs:u32le nstreams:u16le stream*
 //! stream := id:u16le codec:u8 raw_len:u64le n_vals:u64le comp_len:u64le payload
 //! codec  := 0 zstd frame | 1 range-coded ints (fast) | 2 range-coded ints (full)
+//!         | 3 range-coded bytes (order-2 context)
 //! END    := 0x00
 //! ```
 //!
@@ -18,7 +19,7 @@ use std::sync::Mutex;
 
 use crate::bytes::{put_var, Cursor};
 use crate::itch::{fixed_len, HEADER_LEN};
-use crate::rc::{decode_ints, encode_ints, Mode};
+use crate::rc::{decode_bytes, decode_ints, encode_bytes, encode_ints, Mode};
 use crate::streams::{is_varint_stream, N_STREAMS, S_BODY};
 
 pub const MAGIC: &[u8; 8] = b"ITCHPZ01";
@@ -77,6 +78,7 @@ pub fn zdecompress(data: &[u8], raw_len: usize) -> io::Result<Vec<u8>> {
 pub const CODEC_ZSTD: u8 = 0;
 pub const CODEC_RC_FAST: u8 = 1;
 pub const CODEC_RC_FULL: u8 = 2;
+pub const CODEC_RC_BYTES: u8 = 3;
 
 pub struct Packed {
     pub codec: u8,
@@ -100,6 +102,14 @@ pub fn pack(id: usize, data: &[u8], level: i32) -> Packed {
         n_vals: 0,
         data: zcompress(data, level),
     };
+    let enc = encode_bytes(data);
+    if enc.len() < best.data.len() {
+        best = Packed {
+            codec: CODEC_RC_BYTES,
+            n_vals: 0,
+            data: enc,
+        };
+    }
     if is_varint_stream(id) {
         let vals = parse_varints(data);
         for (codec, mode) in [(CODEC_RC_FAST, Mode::Fast), (CODEC_RC_FULL, Mode::Full)] {
@@ -121,6 +131,7 @@ pub fn unpack(codec: u8, n_vals: usize, raw_len: usize, data: &[u8]) -> io::Resu
         CODEC_ZSTD => return zdecompress(data, raw_len),
         CODEC_RC_FAST => Mode::Fast,
         CODEC_RC_FULL => Mode::Full,
+        CODEC_RC_BYTES => return Ok(decode_bytes(data, raw_len)),
         _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "unknown codec")),
     };
     let mut out = Vec::with_capacity(raw_len);

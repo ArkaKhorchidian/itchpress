@@ -89,7 +89,7 @@ fn main() {
                     "stream", "raw bytes", "compressed", "share"
                 );
                 for i in ids {
-                    let codec = ["zstd", "rc-fast", "rc-full"]
+                    let codec = ["zstd", "rc-fast", "rc-full", "rc-bytes"]
                         .get(stats.codec[i] as usize)
                         .unwrap_or(&"?");
                     eprintln!(

@@ -310,6 +310,53 @@ pub fn decode_ints(buf: &[u8], n: usize, mode: Mode) -> Vec<u64> {
     out
 }
 
+const BYTE_CTX_BITS: u32 = 12;
+
+#[inline]
+fn byte_ctx(p1: u8, p2: u8) -> usize {
+    let h = (p1 as u32) | (p2 as u32) << 8;
+    (h.wrapping_mul(0x9E37_79B1) >> (32 - BYTE_CTX_BITS)) as usize
+}
+
+/// Entropy-code a byte stream with an order-2 context (the previous two bytes).
+/// Suits small alphabets with sequential structure, like the message-type stream.
+pub fn encode_bytes(data: &[u8]) -> Vec<u8> {
+    let mut rc = RcEncoder::new();
+    let mut tables = vec![[PROB_INIT; 256]; 1 << BYTE_CTX_BITS];
+    let (mut p1, mut p2) = (0u8, 0u8);
+    for &b in data {
+        let t = &mut tables[byte_ctx(p1, p2)];
+        let mut node = 1usize;
+        for i in (0..8).rev() {
+            let bit = ((b >> i) & 1) as u32;
+            rc.bit(&mut t[node], bit);
+            node = (node << 1) | bit as usize;
+        }
+        p2 = p1;
+        p1 = b;
+    }
+    rc.finish()
+}
+
+pub fn decode_bytes(buf: &[u8], n: usize) -> Vec<u8> {
+    let mut rc = RcDecoder::new(buf);
+    let mut tables = vec![[PROB_INIT; 256]; 1 << BYTE_CTX_BITS];
+    let (mut p1, mut p2) = (0u8, 0u8);
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let t = &mut tables[byte_ctx(p1, p2)];
+        let mut node = 1usize;
+        for _ in 0..8 {
+            node = (node << 1) | rc.bit(&mut t[node]) as usize;
+        }
+        let b = (node - 256) as u8;
+        out.push(b);
+        p2 = p1;
+        p1 = b;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -348,6 +395,20 @@ mod tests {
         let enc = encode_ints(&v, Mode::Full);
         assert!(enc.len() < 5_000, "{} bytes", enc.len()); // ~0.14 bits/value at entropy
         assert_eq!(decode_ints(&enc, v.len(), Mode::Full), v);
+    }
+
+    #[test]
+    fn bytes_roundtrip() {
+        let mut data = Vec::new();
+        for i in 0..100_000u32 {
+            data.push(b"AADDUAEDXA"[(i % 10) as usize]);
+            if i % 97 == 0 {
+                data.push((i % 251) as u8);
+            }
+        }
+        let enc = encode_bytes(&data);
+        assert!(enc.len() < data.len() / 10);
+        assert_eq!(decode_bytes(&enc, data.len()), data);
     }
 
     #[test]
