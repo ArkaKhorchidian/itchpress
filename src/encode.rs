@@ -60,9 +60,13 @@ impl Encoder {
         put_var(&mut self.streams[S_REFNEW], zz(q - 4));
     }
 
-    /// Reference to a live order as "how many adds ago" it was added.
-    fn order_age(&mut self, o: &Order) {
-        put_var(&mut self.streams[S_REFOLD], self.model.next_seq - 1 - o.seq);
+    /// Reference to a live order: its stock's recency rank, then its rank among that
+    /// stock's live orders (newest first).
+    fn order_ref(&mut self, o: &Order) {
+        let loc_rank = self.model.mtf_rank(o.loc) as u64;
+        let rank = self.model.rank_in_stock(o) as u64;
+        put_var(&mut self.streams[S_LOC_REF], loc_rank);
+        put_var(&mut self.streams[S_REFOLD], rank);
     }
 
     /// Encode with the model, or return false (writing nothing) if the model can't.
@@ -105,7 +109,7 @@ impl Encoder {
                 let last_match = st.last_match;
                 self.streams[S_TYPE].push(t);
                 self.header(m);
-                self.order_age(&o);
+                self.order_ref(&o);
                 let s = &mut self.streams;
                 match t {
                     b'E' | b'C' => {
@@ -130,7 +134,7 @@ impl Encoder {
                 };
                 self.streams[S_TYPE].push(t);
                 self.header(m);
-                self.order_age(&o);
+                self.order_ref(&o);
                 self.new_ref(be64(&m[19..27]));
                 self.shares(S_SH_U, be32(&m[27..31]) as u64);
                 self.price(S_PX_U, be32(&m[31..35]) as i64 - o.price as i64);

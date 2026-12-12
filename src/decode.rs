@@ -55,12 +55,18 @@ impl Decoder {
         self.model.max_ref.wrapping_add(q as u64)
     }
 
-    fn order_by_age(&mut self) -> io::Result<(u64, Order)> {
-        let age = self.s[S_REFOLD].var();
+    fn order_ref(&mut self) -> io::Result<(u64, Order)> {
+        let loc_rank = self.s[S_LOC_REF].var() as usize;
+        let loc = self
+            .model
+            .mtf
+            .select(loc_rank)
+            .ok_or_else(|| bad("bad locate rank"))?;
+        let rank = self.s[S_REFOLD].var();
         let r = self
             .model
-            .ref_at_age(age)
-            .ok_or_else(|| bad("unknown order age"))?;
+            .ref_at(loc, rank)
+            .ok_or_else(|| bad("bad order rank"))?;
         Ok((r, self.model.book[&r]))
     }
 
@@ -104,7 +110,7 @@ impl Decoder {
                 }
             }
             b'E' | b'C' | b'X' | b'D' => {
-                let (r, o) = self.order_by_age()?;
+                let (r, o) = self.order_ref()?;
                 self.header(m, t, o.loc);
                 m.extend_from_slice(&r.to_be_bytes());
                 let last_match = self.model.last_match;
@@ -129,7 +135,7 @@ impl Decoder {
                 }
             }
             b'U' => {
-                let (orig, o) = self.order_by_age()?;
+                let (orig, o) = self.order_ref()?;
                 self.header(m, t, o.loc);
                 m.extend_from_slice(&orig.to_be_bytes());
                 let new = self.new_ref();

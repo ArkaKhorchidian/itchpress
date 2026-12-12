@@ -28,6 +28,7 @@ pub const S_LOC_P: usize = 23;
 /// Sub-cent / odd-lot remainders for the scaled streams.
 pub const S_PX_REM: usize = 24;
 pub const S_SH_REM: usize = 25;
+pub const S_LOC_REF: usize = 26;
 /// `S_BODY + type byte`: bodies of the less common message types, stored column-major.
 pub const S_BODY: usize = 32;
 pub const N_STREAMS: usize = S_BODY + 256;
@@ -42,7 +43,8 @@ pub fn stream_name(id: usize) -> String {
         S_TS => "timestamp delta".into(),
         S_LOC => "stock locate MTF rank (adds)".into(),
         S_REFNEW => "new order ref delta".into(),
-        S_REFOLD => "referenced order age".into(),
+        S_REFOLD => "order rank within stock".into(),
+        S_LOC_REF => "stock MTF rank (order refs)".into(),
         S_SIDE => "side".into(),
         S_SH_ADD => "add shares".into(),
         S_PX_ADD => "add price delta".into(),
