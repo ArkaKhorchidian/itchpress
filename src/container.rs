@@ -96,20 +96,15 @@ fn parse_varints(bytes: &[u8]) -> Vec<u64> {
 }
 
 /// Compress one stream with the best available codec.
+///
+/// The range coders are tried first; zstd is probed at a cheap level and only re-run at
+/// the requested level when it is within reach of the best result so far.
 pub fn pack(id: usize, data: &[u8], level: i32) -> Packed {
     let mut best = Packed {
-        codec: CODEC_ZSTD,
+        codec: CODEC_RC_BYTES,
         n_vals: 0,
-        data: zcompress(data, level),
+        data: encode_bytes(data),
     };
-    let enc = encode_bytes(data);
-    if enc.len() < best.data.len() {
-        best = Packed {
-            codec: CODEC_RC_BYTES,
-            n_vals: 0,
-            data: enc,
-        };
-    }
     if is_varint_stream(id) {
         let vals = parse_varints(data);
         for (codec, mode) in [(CODEC_RC_FAST, Mode::Fast), (CODEC_RC_FULL, Mode::Full)] {
@@ -122,6 +117,18 @@ pub fn pack(id: usize, data: &[u8], level: i32) -> Packed {
                 };
             }
         }
+    }
+    let probe_level = level.min(3);
+    let mut z = zcompress(data, probe_level);
+    if level > probe_level && z.len() < best.data.len() + best.data.len() / 4 {
+        z = zcompress(data, level);
+    }
+    if z.len() < best.data.len() {
+        best = Packed {
+            codec: CODEC_ZSTD,
+            n_vals: 0,
+            data: z,
+        };
     }
     best
 }
