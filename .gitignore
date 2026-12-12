@@ -1,0 +1,14 @@
+/target
+
+# Market data must never be committed: Nasdaq ITCH files are Nasdaq's data,
+# not ours to redistribute. Keep raw, compressed and decoded copies out of git.
+*.itch
+*.itchz
+*.ITCH50
+*.NASDAQ_ITCH50*
+*.gz
+*.zst
+*.xz
+*.parquet
+/data/
+/bench/out/
