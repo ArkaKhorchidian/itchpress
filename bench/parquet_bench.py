@@ -125,8 +125,9 @@ def main():
     tc = time.time() - t0
     total = sum(os.path.getsize(x) for x in outs)
     t0 = time.time()
-    for x in outs:
-        pq.read_table(x)
+    for x in outs:  # stream row groups so full trading days fit in memory
+        for _ in pq.ParquetFile(x).iter_batches(batch_size=1 << 20):
+            pass
     tr = time.time() - t0
     print(f"parquet+zstd-{a.level}\t{total}\t{tc:.1f}\t{tr:.1f}", flush=True)
 
