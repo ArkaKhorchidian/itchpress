@@ -77,7 +77,7 @@ impl Decoder {
             }
             b'A' | b'F' => {
                 let rank = self.s[S_LOC].var() as usize;
-                let loc = *self.model.mtf.get(rank).ok_or_else(|| bad("bad locate rank"))?;
+                let loc = self.model.mtf.select(rank).ok_or_else(|| bad("bad locate rank"))?;
                 self.header(m, t, loc);
                 let r = self.new_ref();
                 m.extend_from_slice(&r.to_be_bytes());

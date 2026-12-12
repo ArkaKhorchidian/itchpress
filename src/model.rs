@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::bytes::{be16, be32, be48, be64};
+use crate::mtf::Mtf;
 
 /// Multiplicative hasher for order reference numbers (dense, mostly increasing u64s).
 #[derive(Default)]
@@ -36,6 +37,60 @@ fn side_ix(side: u8) -> usize {
 
 pub type RefMap<V> = HashMap<u64, V, BuildHasherDefault<RefHasher>>;
 
+/// Map from add sequence number to order reference for live orders.
+///
+/// Sequence numbers are assigned consecutively, and most references point at recent
+/// orders, so the newest `RING` entries live in a direct-mapped ring buffer; entries
+/// pushed out of the ring while still live move to an overflow hash map.
+pub struct SeqIndex {
+    ring: Vec<u64>,
+    overflow: RefMap<u64>,
+    top: u64, // next sequence number to be inserted
+}
+
+const RING: u64 = 1 << 22;
+const EMPTY: u64 = u64::MAX;
+
+impl SeqIndex {
+    fn new() -> Self {
+        SeqIndex { ring: vec![EMPTY; RING as usize], overflow: RefMap::default(), top: 0 }
+    }
+
+    #[inline]
+    fn in_ring(&self, seq: u64) -> bool {
+        seq < self.top && self.top - seq <= RING
+    }
+
+    /// Insert the next sequence number (must equal the number of prior inserts).
+    fn push(&mut self, seq: u64, r: u64) {
+        debug_assert_eq!(seq, self.top);
+        let slot = &mut self.ring[(seq & (RING - 1)) as usize];
+        if *slot != EMPTY {
+            self.overflow.insert(seq - RING, *slot);
+        }
+        *slot = r;
+        self.top += 1;
+    }
+
+    fn remove(&mut self, seq: u64) {
+        if self.in_ring(seq) {
+            self.ring[(seq & (RING - 1)) as usize] = EMPTY;
+        } else {
+            self.overflow.remove(&seq);
+        }
+    }
+
+    #[inline]
+    pub fn get(&self, seq: u64) -> Option<u64> {
+        if self.in_ring(seq) {
+            let r = self.ring[(seq & (RING - 1)) as usize];
+            (r != EMPTY).then_some(r)
+        } else {
+            self.overflow.get(&seq).copied()
+        }
+    }
+}
+
 /// A resting order as far as the model needs to know it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Order {
@@ -59,13 +114,13 @@ pub struct Model {
     /// Sequence number the next added order will get.
     pub next_seq: u64,
     /// Live orders by add sequence, so references can be coded as "how many adds ago".
-    pub seq_ref: RefMap<u64>,
+    pub seq_ref: SeqIndex,
     /// Last order price per stock locate.
     pub last_px: Vec<u32>,
     /// Last order price per stock locate and side (0 = buy, 1 = sell).
     pub last_px_side: Vec<[u32; 2]>,
     /// Stock locates in move-to-front order of add activity.
-    pub mtf: Vec<u16>,
+    pub mtf: Mtf,
     /// Ticker per stock locate (from the stock directory or the first add).
     pub stock: Vec<[u8; 8]>,
     pub has_stock: Vec<bool>,
@@ -85,10 +140,10 @@ impl Model {
             last_match: 0,
             prev_ts: 0,
             next_seq: 0,
-            seq_ref: RefMap::with_capacity_and_hasher(1 << 22, Default::default()),
+            seq_ref: SeqIndex::new(),
             last_px: vec![0; 65536],
             last_px_side: vec![[0; 2]; 65536],
-            mtf: (0..=u16::MAX).collect(),
+            mtf: Mtf::new(),
             stock: vec![[b' '; 8]; 65536],
             has_stock: vec![false; 65536],
         }
@@ -113,24 +168,22 @@ impl Model {
     /// Move-to-front rank of a locate (0 = most recently added-to stock).
     #[inline]
     pub fn mtf_rank(&self, loc: u16) -> usize {
-        self.mtf.iter().position(|&l| l == loc).unwrap()
+        self.mtf.rank(loc)
     }
 
     fn mtf_touch(&mut self, loc: u16) {
-        let r = self.mtf_rank(loc);
-        self.mtf.copy_within(0..r, 1);
-        self.mtf[0] = loc;
+        self.mtf.touch(loc);
     }
 
     fn insert(&mut self, r: u64, o: Order) {
-        self.seq_ref.insert(o.seq, r);
+        self.seq_ref.push(o.seq, r);
         self.book.insert(r, o);
         self.next_seq += 1;
     }
 
     fn remove(&mut self, r: u64) -> Option<Order> {
         let o = self.book.remove(&r)?;
-        self.seq_ref.remove(&o.seq);
+        self.seq_ref.remove(o.seq);
         Some(o)
     }
 
@@ -138,7 +191,7 @@ impl Model {
     #[inline]
     pub fn ref_at_age(&self, age: u64) -> Option<u64> {
         let seq = self.next_seq.checked_sub(age + 1)?;
-        self.seq_ref.get(&seq).copied()
+        self.seq_ref.get(seq)
     }
 
     fn reduce(&mut self, r: u64, by: u32) {
@@ -207,5 +260,61 @@ impl Model {
             (b'Q', 40) => self.last_match = be64(&m[31..39]),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seq_index_spills_long_lived_orders() {
+        let mut ix = SeqIndex::new();
+        let n = RING + 100_000;
+        for seq in 0..n {
+            ix.push(seq, seq * 4 + 1);
+            // keep every 1000th order alive "forever", delete the rest after a while
+            if seq >= 10 && (seq - 10) % 1000 != 0 {
+                ix.remove(seq - 10);
+            }
+        }
+        assert_eq!(ix.get(0), Some(1)); // spilled into the overflow map
+        assert_eq!(ix.get(1), None); // deleted while still in the ring
+        assert_eq!(ix.get(RING + 5), None);
+        assert_eq!(ix.get(n - 1), Some((n - 1) * 4 + 1)); // newest, in the ring
+        let spilled = (0..n - RING).filter(|s| s % 1000 == 0).count();
+        assert_eq!(ix.overflow.len(), spilled);
+        ix.remove(0);
+        assert_eq!(ix.get(0), None);
+    }
+
+    #[test]
+    fn model_tracks_order_lifecycle() {
+        let mut m = Model::new();
+        let mut add = vec![b'A', 0, 7, 0, 0, 0, 0, 0, 0, 0, 1];
+        add.extend_from_slice(&42u64.to_be_bytes());
+        add.push(b'B');
+        add.extend_from_slice(&300u32.to_be_bytes());
+        add.extend_from_slice(b"TEST    ");
+        add.extend_from_slice(&1_000_000u32.to_be_bytes());
+        m.apply(&add);
+        assert_eq!(m.book[&42].shares, 300);
+        assert_eq!(m.ref_at_age(0), Some(42));
+        assert_eq!(m.mtf_rank(7), 0);
+
+        let mut exec = vec![b'E', 0, 7, 0, 0, 0, 0, 0, 0, 0, 2];
+        exec.extend_from_slice(&42u64.to_be_bytes());
+        exec.extend_from_slice(&100u32.to_be_bytes());
+        exec.extend_from_slice(&9u64.to_be_bytes());
+        m.apply(&exec);
+        assert_eq!(m.book[&42].shares, 200);
+        assert_eq!(m.last_match, 9);
+
+        let mut del = vec![b'D', 0, 7, 0, 0, 0, 0, 0, 0, 0, 3];
+        del.extend_from_slice(&42u64.to_be_bytes());
+        m.apply(&del);
+        assert!(m.book.is_empty());
+        assert_eq!(m.ref_at_age(0), None);
+        assert_eq!(m.prev_ts, 3);
     }
 }
