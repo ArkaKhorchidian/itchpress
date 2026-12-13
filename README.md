@@ -23,6 +23,11 @@ back byte for byte.
 
 That is 4.8 bytes per message, down from 30.7.
 
+![itchpress compressing and restoring a full trading day](docs/demo.gif)
+
+<sub>A real recording on a 2 vCPU VM (long waits shown as time-lapse). Recreate it with
+`docs/demo/record.sh`.</sub>
+
 ## Install
 
 ```sh
