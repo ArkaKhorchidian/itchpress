@@ -5,6 +5,10 @@
 //! many are newer. Locates never touched rank after all touched ones, in index order,
 //! tracked by a second Fenwick tree. Times are renumbered when the clock runs out.
 
+// `i & i.wrapping_neg()` is the textbook Fenwick lowest-set-bit step; newer clippy
+// suggests `isolate_lowest_one`, which older toolchains don't have.
+#![allow(unknown_lints, clippy::manual_isolate_lowest_one)]
+
 const NLOC: usize = 1 << 16;
 const CAP: usize = 1 << 16;
 
