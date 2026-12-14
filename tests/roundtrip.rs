@@ -200,6 +200,47 @@ fn zero_length_messages() {
     roundtrip(&[0, 0, 0, 0, 0, 1, b'S']);
 }
 
+/// Match numbers and order references at the edges of their ranges. These are valid
+/// field values; in a build with overflow checks (any debug build) the residual arithmetic
+/// used to panic with "attempt to add with overflow" instead of wrapping.
+#[test]
+fn extreme_match_numbers_and_refs() {
+    let mut data = Vec::new();
+    let mut emit = |m: Vec<u8>| {
+        data.extend_from_slice(&(m.len() as u16).to_be_bytes());
+        data.extend_from_slice(&m);
+    };
+    let add = |r: u64, ts: u64| {
+        let mut m = hdr(b'A', 1, ts);
+        m.extend_from_slice(&r.to_be_bytes());
+        m.push(b'B');
+        m.extend_from_slice(&100u32.to_be_bytes());
+        m.extend_from_slice(&ticker(1));
+        m.extend_from_slice(&1_000_000u32.to_be_bytes());
+        m
+    };
+    let mut dir = hdr(b'R', 1, 1);
+    dir.extend_from_slice(&ticker(1));
+    dir.resize(39, b'N');
+    emit(dir);
+    emit(add(5, 2));
+    let mut trade = hdr(b'P', 1, 3);
+    trade.extend_from_slice(&0u64.to_be_bytes());
+    trade.push(b'B');
+    trade.extend_from_slice(&100u32.to_be_bytes());
+    trade.extend_from_slice(&ticker(1));
+    trade.extend_from_slice(&1_000_000u32.to_be_bytes());
+    trade.extend_from_slice(&u64::MAX.to_be_bytes()); // match number
+    emit(trade);
+    let mut exec = hdr(b'E', 1, 4);
+    exec.extend_from_slice(&5u64.to_be_bytes());
+    exec.extend_from_slice(&50u32.to_be_bytes());
+    exec.extend_from_slice(&0u64.to_be_bytes());
+    emit(exec);
+    emit(add((1 << 63) | 7, 5)); // reference delta beyond i64 range
+    roundtrip(&data);
+}
+
 #[test]
 fn synthetic_sessions_roundtrip_and_compress() {
     for seed in [1, 2, 3, 42, 1337] {

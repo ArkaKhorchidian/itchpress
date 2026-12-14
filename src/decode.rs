@@ -51,7 +51,7 @@ impl Decoder {
     }
 
     fn new_ref(&mut self) -> u64 {
-        let q = unzz(self.s[S_REFNEW].var()) + 4;
+        let q = unzz(self.s[S_REFNEW].var()).wrapping_add(4);
         self.model.max_ref.wrapping_add(q as u64)
     }
 
@@ -119,7 +119,9 @@ impl Decoder {
                     b'E' | b'C' => {
                         let sh = o.shares - s[S_SH_EXEC].var() as u32;
                         m.extend_from_slice(&sh.to_be_bytes());
-                        let mt = (last_match + 1).wrapping_add(unzz(s[S_MATCH].var()) as u64);
+                        let mt = last_match
+                            .wrapping_add(1)
+                            .wrapping_add(unzz(s[S_MATCH].var()) as u64);
                         m.extend_from_slice(&mt.to_be_bytes());
                         if t == b'C' {
                             m.push(s[S_PRINTABLE].byte());
@@ -149,8 +151,11 @@ impl Decoder {
                 self.header(m, t, loc);
                 m.extend_from_slice(&self.s[S_PREF].var().to_be_bytes());
                 m.push(self.s[S_SIDE].byte());
-                let mt =
-                    (self.model.last_match + 1).wrapping_add(unzz(self.s[S_MATCH].var()) as u64);
+                let mt = self
+                    .model
+                    .last_match
+                    .wrapping_add(1)
+                    .wrapping_add(unzz(self.s[S_MATCH].var()) as u64);
                 m.extend_from_slice(&self.shares(S_SH_P).to_be_bytes());
                 m.extend_from_slice(&self.model.stock[loc as usize]);
                 let p = (self.model.last_px[loc as usize] as i64 + self.price(S_PX_P)) as u32;
