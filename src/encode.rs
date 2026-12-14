@@ -57,7 +57,7 @@ impl Encoder {
     /// New order references land a little above the highest one seen (usually +4).
     fn new_ref(&mut self, r: u64) {
         let q = r.wrapping_sub(self.model.max_ref) as i64;
-        put_var(&mut self.streams[S_REFNEW], zz(q - 4));
+        put_var(&mut self.streams[S_REFNEW], zz(q.wrapping_sub(4)));
     }
 
     /// Reference to a live order: its stock's recency rank, then its rank among that
@@ -116,7 +116,10 @@ impl Encoder {
                         // 0 = the execution fills everything that was resting
                         put_var(&mut s[S_SH_EXEC], (o.shares - sh) as u64);
                         let mt = be64(&m[23..31]);
-                        put_var(&mut s[S_MATCH], zz(mt.wrapping_sub(last_match + 1) as i64));
+                        put_var(
+                            &mut s[S_MATCH],
+                            zz(mt.wrapping_sub(last_match.wrapping_add(1)) as i64),
+                        );
                         if t == b'C' {
                             s[S_PRINTABLE].push(m[31]);
                             self.price(S_PX_C, be32(&m[32..36]) as i64 - o.price as i64);
@@ -145,7 +148,7 @@ impl Encoder {
                     return false;
                 }
                 let px = be32(&m[32..36]) as i64 - st.last_px[loc] as i64;
-                let mt = zz(be64(&m[36..44]).wrapping_sub(st.last_match + 1) as i64);
+                let mt = zz(be64(&m[36..44]).wrapping_sub(st.last_match.wrapping_add(1)) as i64);
                 self.streams[S_TYPE].push(t);
                 put_var(&mut self.streams[S_LOC_P], loc as u64);
                 self.header(m);
