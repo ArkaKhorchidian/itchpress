@@ -52,6 +52,19 @@ fn main() {
         }
         i += 1;
     }
+    // File::create truncates the output before a single byte of the input has been read,
+    // so `itchpress c day.itch day.itch` would destroy the input.
+    if let (Ok(a), Ok(b)) = (
+        std::fs::canonicalize(&args[2]),
+        std::fs::canonicalize(&args[3]),
+    ) {
+        if a == b {
+            die(&format!(
+                "{}: input and output are the same file; refusing to overwrite it",
+                args[2]
+            ));
+        }
+    }
     let open = |p: &str| {
         BufReader::with_capacity(
             1 << 24,
